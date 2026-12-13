@@ -450,7 +450,24 @@ When the sample hides the situation, \V{open.hid.p}\% of the delivered scripts o
 
 \textbf{Shared mistakes.} The two methods miss different errors. Agreement fails where the models make the same mistake: for \V{tzf.same} of the \V{tzf.n} day-boundary errors on flights, at least half of the other scripts for the task returned the same wrong output. The six rules found \V{tzf.six} of them. On weather it is the reverse. The rules missed all \V{tzw.n} day-boundary errors, and for \V{tzw.sameword} of them did half of the other scripts agree with the wrong output. Flagging a script when either method does finds \V{comb.f} of the \V{e2.held.pos} silent errors, with \V{comb.fp} false alarms among \V{e2.held.neg} correct scripts. Programs written independently by people show correlated faults as well \citep{knight1986independence}.
 
-\textbf{A second implementation by a strong agent.} Claude Sonnet 5.5 made no silent error when the rules were stated (Section~\ref{sec:prev}). Comparing each script's output on the complete data with that of one Claude run for the same task therefore flagged all \V{sec.son.pos} silent errors in the held-out domains and none of the \V{sec.son.neg} correct scripts. With a run of another open-weight model as the second implementation it found \V{sec.oth.rec}\% at \V{sec.oth.fpr}\% false positives, with another run of the same model \V{sec.same.rec}\% at \V{sec.same.fpr}\%. When the rules are stated and an agent that follows them is available, this is the better check, at the cost of one more agent run and one more execution on the complete data. It is only as good as the second agent: it inherits every rule that this agent omits, which is the situation of Section~\ref{sec:undoc}.
+\begin{table}[!t]
+\centering\small
+\caption{\emph{When the rules are stated, comparing each script's output with that of one run of a strong agent finds every silent error without a false alarm; a second program that makes the same mistakes finds far fewer.} Held-out domains. Found and FPR in \%; $n$: silent errors / correct scripts for which the second program exists. $^\dagger$~Chosen after most held-out results were known.}
+\label{tab:second}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Check & Found & FPR & $n$ \\
+\midrule
+Compare with one Claude Sonnet 5.5 run & \V{sec.son.rec} & \V{sec.son.fpr} & \V{sec.son.pos} / \V{sec.son.neg} \\
+Compare with one run of another open-weight model & \V{sec.oth.rec} & \V{sec.oth.fpr} & \V{sec.oth.pos} / \V{sec.oth.neg} \\
+Compare with another run of the same model & \V{sec.same.rec} & \V{sec.same.fpr} & \V{sec.same.pos} / \V{sec.same.neg} \\
+Agreement of all other runs (majority differs) & \V{e2.held.b4.any} & \V{e2.held.b4.fpr} & \V{e2.held.pos} / \V{e2.held.neg} \\
+Coverage gap, six rules$^\dagger$ & \V{e2.held.six.any} & \V{e2.held.six.fpr} & \V{e2.held.pos} / \V{e2.held.neg} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{A second implementation by a strong agent.} Claude Sonnet 5.5 made no silent error when the rules were stated (Section~\ref{sec:prev}). Comparing each script's output on the complete data with that of one Claude run for the same task therefore flagged all \V{sec.son.pos} silent errors in the held-out domains and none of the \V{sec.son.neg} correct scripts. Table~\ref{tab:second} compares the choices of the second program. With a run of another open-weight model as the second implementation it found \V{sec.oth.rec}\% at \V{sec.oth.fpr}\% false positives, with another run of the same model \V{sec.same.rec}\% at \V{sec.same.fpr}\%. When the rules are stated and an agent that follows them is available, this is the better check, at the cost of one more agent run and one more execution on the complete data. It is only as good as the second agent: it inherits every rule that this agent omits, which is the situation of Section~\ref{sec:undoc}.
 
 \begin{table}[!t]
 \centering\small
@@ -508,9 +525,41 @@ Table~\ref{tab:e4} shows the result: \V{e4.all.s} of \V{e4.all.n} delivered scri
 
 \textbf{A second implementation that sees a profile.} A second Claude run would share the omission. We therefore gave Claude Sonnet 5.5 the description, the sample and an automatic profile of how the complete data differ from the sample: new values in a column, a frequent value outside the range of the sample, new time offsets or text forms, text that starts with 0, keys that repeat or have no partner, each with up to three example rows. The profile is computed without the description, the scripts or our list of situations. The model was asked to decide what each difference most plausibly means and to write a complete solution; its output on the complete data was compared with each script's output. These solutions were right on \V{e4.ref.right} of the \V{e4.ref.nt} tasks. The comparison flagged \V{e4.ref.f} of the \V{e4.all.s} silent errors and \V{e4.ref.fp} of the \V{e4.ok.n} correct scripts; flagging when it or the six rules do found \V{e4.refsix.f} errors with \V{e4.ref.fp} false alarms. This check was added after the other analyses, has no success criterion, and rests on \V{e4.all.s} errors.
 
-\section{Discussion}
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Answers to the research questions.} $^\dagger$~Six rules chosen after most held-out results were known.}
+\label{tab:rq}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.56\textwidth}>{\raggedright\arraybackslash}p{0.16\textwidth}@{}}
+\toprule
+Question & Answer & Evidence \\
+\midrule
+RQ1: How often are scripts silently wrong when every rule is stated? & Open-weight agents: \V{open.hid.p}\% of delivered scripts when the sample lacks the situation, \V{open.vis.p}\% when it holds two or three affected rows. Claude Sonnet 5.5: none of \V{son.tot.n}. & Table~\ref{tab:e1}, Figures~\ref{fig:outcomes}--\ref{fig:heat} \\
+RQ2: Can they be found without a reference answer? & The frozen seven rules missed their criterion. Six rules$^\dagger$ found \V{after.six.f} of \V{after.pos} errors on scripts evaluated later at \V{after.six.fp}\% false positives. Comparing with a strong agent's output found all of them. & Tables~\ref{tab:e2}, \ref{tab:second}, \ref{tab:review} \\
+RQ3: What if the description omits the rule? & \V{e4.all.p}\% of Claude's scripts were silently wrong. A review of the code found \V{e4.rev.rec}\%; six rules$^\dagger$ and a profile-informed second implementation together found \V{e4.refsix.f} of \V{e4.all.s}. & Table~\ref{tab:e4} \\
+\bottomrule
+\end{tabular}
+\end{table*}
 
-\textbf{Implications for practitioners.} Three steps follow from the results. Put two or three rows of every situation that the rules mention into the sample; in our data this turned most silent errors into errors that are visible on the sample. Where the rules are stated and a strong agent is available, let it write the script too and compare the outputs on the complete data. Where rules may be missing, give that second agent a profile of the complete data, and trace the first run on the complete data against the run on the sample. The checks miss different errors, and none is complete: a rule that one agent overlooks is often overlooked by others.
+\section{Discussion}
+Table~\ref{tab:rq} answers the three research questions. 
+\begin{table}[!t]
+\centering\small
+\caption{\emph{Which check to use depends on whether the rules are stated and whether the sample can be chosen; no single check finds every silent error.} Numbers from Tables~\ref{tab:e1}, \ref{tab:second}, \ref{tab:review} and~\ref{tab:e4}. $^\dagger$~Six rules chosen after most held-out results were known.}
+\label{tab:advice}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.25\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}>{\raggedright\arraybackslash}p{0.34\textwidth}@{}}
+\toprule
+Situation & Check & Evidence \\
+\midrule
+The sample can be chosen & Put two or three rows of every situation that the rules mention into it & silent errors fell from \V{open.hid.p}\% to \V{open.vis.p}\% of delivered scripts \\
+Rules stated; a strong agent is available & Let it write the script too and compare the outputs on the complete data & found \V{sec.son.rec}\% at \V{sec.son.fpr}\% false positives \\
+A rule may be missing & Second implementation that sees a profile of the complete data, plus tracing the run on the complete data against the run on the sample & together \V{e4.refsix.f} of \V{e4.all.s} errors at \V{e4.ref.fp} of \V{e4.ok.n} false alarms (six rules$^\dagger$ alone: \V{e4.six.f}) \\
+Judging the code itself & Review by a model & useful for the code, but flagged \V{e5.son.held.fpr}\% of correct held-out scripts \\
+Checking only the input data & Validation of the input & flags wrong and correct scripts alike (\V{e2.held.b2.any}\% / \V{e2.held.b2.fpr}\%) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Implications for practitioners.} Three steps follow from the results; Table~\ref{tab:advice} summarises them with the evidence. Put two or three rows of every situation that the rules mention into the sample; in our data this turned most silent errors into errors that are visible on the sample. Where the rules are stated and a strong agent is available, let it write the script too and compare the outputs on the complete data. Where rules may be missing, give that second agent a profile of the complete data, and trace the first run on the complete data against the run on the sample. The checks miss different errors, and none is complete: a rule that one agent overlooks is often overlooked by others.
 
 \textbf{Implications for tool builders.} Six of the seven rules depend on what the script does: they count what happens to its rows or, for the day boundary, check whether it converts the time zone. Written for synthetic orders, they raised almost no false alarm on real flights and weather records, although their recall fell from \V{e2.dev.six.any}\% to \V{e2.held.six.any}\% (six rules$^\dagger$), and to \V{after.six.rec}\% on the scripts evaluated after the choice. The seventh counts new values in columns that the script does not name. New values are normal in real data, and nothing in them says whether the task needs the column. We suggest this as a test for further rules: a rule should tell a wrong script from a correct one when both meet the same data. The seventh rule is still the only one that noticed a unit which the description did not mention (Section~\ref{sec:undoc}). The detector points to a risk and the rows concerned. A flag does not prove an error, and a script without a flag is not certified as correct. We would show the seventh rule as a separate notice, ``a column that the script ignores has new values'', and not count it as an alarm.
 
