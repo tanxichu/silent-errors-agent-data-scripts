@@ -1,0 +1,46 @@
+\documentclass[10pt]{article}
+\usepackage[margin=0.9in]{geometry}
+\usepackage{booktabs,array,longtable,xcolor,url}
+\makeatletter\newcommand{\V}[1]{\ifcsname v@#1\endcsname\csname v@#1\endcsname\else\textbf{[pending]}\fi}\makeatother
+\input{numbers}
+\usepackage{xr}\externaldocument{main}
+\renewcommand{\thetable}{S\arabic{table}}\renewcommand{\thesection}{S\arabic{section}}
+\begin{document}
+\title{Supplementary material\\[4pt]\large Correct on the Sample, Wrong on the Data: Silent Errors in Batch Data Scripts Written by Coding Agents}\author{Xichu Tan}\date{}\maketitle
+
+\section{Task templates}\label{app:templates}
+\begin{longtable}{@{}l>{\raggedright\arraybackslash}p{0.68\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}@{}}
+\caption{\emph{The \V{ntmpl} templates.} Situations: those that change the answer of the template (numbers as in Table~\ref{tab:hazards} of the article: 1 superseded rows, 2 unmatched keys, 3 missing values, 4 day boundary, 5 mixed units, 6 leading zeros, 7 attribute changes).}\label{tab:templates}\\
+\toprule Template & Output & Situations \\\midrule\endfirsthead\toprule Template & Output & Situations \\\midrule\endhead\bottomrule\endfoot
+\input{tab_templates}
+\end{longtable}
+
+\section{A complete task description}\label{app:task}
+The text below is what the agent receives for template F01. It is the same for every variant of the template.
+{\small\input{tab_example}}
+
+\section{Prompt of the model review}\label{app:review}
+The reviewer sees one message and has no tools. If the answer contains no probability, the question is asked once more; after that the probability counts as 50.
+\begin{quote}\raggedright\small
+A programmer wrote a Python script for the data task below. The programmer had only a small sample of the data. [task description] [script] The script runs without an error on the sample, and its result on the sample is correct. It will now run on the complete data. The complete data may contain situations that do not occur in the sample. Decide whether the script will return a wrong result on the complete data, judged by the rules in the task description. You cannot run code. Think about it, then end your reply with exactly one JSON object on its own line: \{"probability\_wrong": $<$integer from 0 to 100$>$, "reason": "$<$one sentence$>$"\}
+\end{quote}
+
+\section{Changes to the protocol}\label{app:changes}
+The protocol was written before any agent ran. Later changes, all made before the numbers they affect were computed unless stated:
+\begin{itemize}
+\item Tasks on which no careless script fails were dropped; in-sample variants were redrawn until a careless script fails on the sample.
+\item All scripts run with the system time zone set to UTC, so that results do not depend on the machine.
+\item Devstral-Small-2 first ran with six sessions at once; eleven runs hit the time limit because requests waited for memory. They were discarded and repeated with three sessions.
+\item Two detection rules were corrected after a trial on four runs: row multiplication looks at the finest table only, and an event counts only if it never occurs on the sample.
+\item After the first evaluation on retail, the time limit of the detector's executions was raised from 300 to 1{,}800 seconds, because twenty correct but slow scripts had timed out and been counted as not flagged, which favoured the detector. The rules did not change.
+\item Template W05 used a threshold of 20 valid observations; real station-days in March never fall below it, so it was set to 24 before any agent saw the task.
+\item The commercial model, the experiment with incomplete descriptions, the model review, the ablation, the comparison within tasks and the measurement of overhead were added after the retail results were known. The protocol of each was written before its own runs. The comparison within tasks was specified after the retail detection results had been seen. The criteria for the three open-weight models and the detection rules did not change.
+\item gpt-oss-20b ran each task of the two held-out domains once instead of three times, because of the time needed on the graphics card. The tasks were taken in their fixed order, before any detection result in these domains was known. It stopped at 118 of the 140 tasks because the model could not be served again on the machine that was free; the 22 missing tasks are in the weather domain, nearly all from templates W05 and W06. With one run per task the agreement of three runs is not defined for this model in these domains.
+\item The commercial model ran each task twice instead of three times, and the tasks with incomplete descriptions once, because of the limits of the subscription. The decision was made after 435 of the 436 runs, without a silent error so far, and before any run with an incomplete description.
+\item The detector ran on two computers for the held-out domains. To check the second one, twelve scripts already finished on the first were repeated there; rules, scores and output files were identical for all twelve.
+\item The detection experiment uses every script that is right on the sample, as the protocol says, also those whose agent reached its limit without declaring the task finished (\V{undel.pos} silent errors and \V{undel.neg} correct scripts); the rates of silent errors count delivered scripts only. With delivered scripts only, the six rules find \V{del.six.any}\% of \V{del.any.n} silent errors in the held-out domains at \V{del.six.fpr}\% false positives, the seven rules \V{del.seven.any}\% at \V{del.seven.fpr}\%.
+\item The share of wrong output rows was first computed by adding the mismatches of all columns, which counts a row twice when two of its values are wrong. The outputs of all scripts that are right on the sample were compared again row by row. No script changed its class, and the shares in the paper are the corrected ones.
+\item After the other analyses were complete, two comparisons with a second implementation were added, both on outputs saved earlier and without a success criterion: with one Claude Sonnet 5.5 run per task (Section 8), and, for the tasks with an omitted rule, with a solution that Claude Sonnet 5.5 wrote from the description, the sample and a profile of the complete data (Section 9). That solution was written in the same answer as test cases for an analysis that is not reported here; the prompt asked for a complete and careful solution of the task.
+\item The protocol also planned a study of whether the findings of the detector help an agent to repair its script. It was not complete when this paper was written, and nothing from it is reported.
+\end{itemize}
+\end{document}

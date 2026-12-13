@@ -1,0 +1,549 @@
+\documentclass[review,11pt]{elsarticle}
+
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{mathptmx}
+\usepackage{amsmath,amssymb,booktabs,array}
+\biboptions{authoryear}
+\usepackage{url,graphicx,adjustbox,listings,xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,fit,calc}
+\usepackage{xr}
+\usepackage[hidelinks]{hyperref}
+\setlength{\emergencystretch}{2em}
+\makeatletter
+\newcommand{\pend}{\textbf{[pending]}}
+\newcommand{\V}[1]{\ifcsname v@#1\endcsname\csname v@#1\endcsname\else\pend\fi}
+\makeatother
+\input{numbers}
+\externaldocument{supp}
+\lstset{language=Python,basicstyle=\ttfamily\scriptsize,columns=fullflexible,keepspaces=true,frame=none,aboveskip=2pt,belowskip=2pt,commentstyle=\color{gray}}
+\definecolor{sil}{HTML}{F47230}\definecolor{acc}{HTML}{257DE0}
+\newcommand{\tabin}[1]{\InputIfFileExists{tab_#1.tex}{}{\pend}}
+\journal{The Journal of Systems and Software}
+\begin{document}
+\begin{frontmatter}
+\title{Correct on the Sample, Wrong on the Data: Silent Errors in Batch Data Scripts Written by Coding Agents}
+%AUTHOR-BEGIN
+\author[a]{Xichu Tan\corref{cor1}}
+\ead{tanxichu@gmail.com}
+\cortext[cor1]{Corresponding author. ORCID: 0009-0002-1651-9213.}
+\affiliation[a]{organization={Independent Researcher},city={East Palo Alto},state={CA},country={USA}}
+%AUTHOR-END
+\begin{abstract}
+Coding agents write scripts that clean, join and aggregate data on a small sample; the script then runs on complete data they never see. We study scripts that are right on the sample and silently wrong on the complete data. In \V{nt.all} tasks on retail, flight and weather data, the description states every rule, and seven kinds of data situation are absent from the sample or present in it. For three open-weight agents, \V{open.hid.p}\% of the delivered scripts were silently wrong when the sample lacked the situation and \V{open.vis.p}\% when it held two or three affected rows. Claude Sonnet 5.5 made no such error in \V{son.tot.n} scripts, and comparing with its output found every error of the other agents; once the description omitted the rule, \V{e4.all.p}\% of its own scripts were silently wrong. A detector that runs the script on both data sets and reports row events seen only on the complete data failed its preset criterion. A six-rule version, chosen after most results were known, found \V{after.six.f} of \V{after.pos} errors on scripts evaluated later at \V{after.six.fp}\% false positives. Where the rule is omitted, the detector and a second implementation that sees a profile of the complete data together found \V{e4.refsix.f} of \V{e4.all.s} errors.
+\end{abstract}
+\begin{keyword}
+Coding agents \sep Large language models \sep Data transformation scripts \sep Software testing \sep Test oracle \sep Data validation
+\end{keyword}
+\end{frontmatter}
+
+\section{Introduction}
+
+Scripts that filter, join and aggregate tables are increasingly written by agents: a language model reads a task, looks at some files, writes code, runs it and corrects it until it is satisfied \citep{yang2024sweagent,jin2025elt,dataagents2026tkde}. The agent seldom works on the complete data. The table is too large, access is restricted, or the rest has not arrived yet. It gets an extract, and the finished script runs elsewhere on everything.
+
+A crash in that second run is noticed. A wrong number is not. Figure~\ref{fig:example} shows a script from our experiments. The task states that a flight belongs to its calendar date in New York and that departure times are in UTC. The sample held no flight that leaves New York in the evening, when the UTC date is already the next day. The script never converts the time zone, agrees with the reference on every row of the sample, and gets \V{ex.bad}\% of the output rows wrong on the complete data: flights on the last evening of a month are counted in the next month. No exception is raised, the output has the right columns, and each number is plausible.
+
+\begin{figure}[!t]
+\begin{lstlisting}
+# Task: "The flight date is the calendar date of
+#  sched_dep in the America/New_York time zone."
+df['sched_dep'] = pd.to_datetime(df['sched_dep'])
+df['month'] = df['sched_dep'].dt.to_period('M')
+df.groupby(['month','carrier']).agg(...)
+\end{lstlisting}
+\centering\footnotesize
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.52\columnwidth}rr@{}}
+\toprule
+& Sample & Complete \\
+\midrule
+Rows read & 3{,}000 & 101{,}000 \\
+Rows whose UTC date is not the local date & 0 & \V{ex.tz} \\
+Output rows that are wrong, missing or extra & 0 & \V{ex.wrong} of \V{ex.ref} \\
+Error raised & no & no \\
+\bottomrule
+\end{tabular}
+\caption{\emph{A silent error: the script ignores a rule that the task states, and the sample cannot show it.} Shortened from a Devstral-Small-2 run on the flights domain (task F01). The agent ran the script on the sample and submitted it.}
+\label{fig:example}
+\end{figure}
+
+In testing terms, the sample is the only test input the agent has, the complete data are the production input, and no test oracle exists for the production run \citep{barr2015oracle}. We ask three research questions. \emph{RQ1:} When every rule is written down, so that the agent is not to blame for guessing, how often is a delivered script silently wrong, and how much does it matter whether the sample shows the situation? \emph{RQ2:} Can such a script be found when it first meets the complete data, with no reference answer and without trusting the agent's own tests, and how does this compare with the checks that are already in use? \emph{RQ3:} What happens when the description omits a rule? Benchmarks for data-science code and for data agents score the final answer on data the agent can see \citep{lai2022ds1000,huang2024dacode,jing2024dsbench,lei2024spider2,jin2025elt}. Recent studies of silent failures look at other causes: records that arrive late or twice \citep{kothari2026arrival}, leakage in model building \citep{li2026silent}, and joins that repeat rows in generated SQL \citep{mahran2026trap}. None of them separates what the sample could show from what it could not.
+
+\begin{figure*}[!t]
+\centering
+\begin{adjustbox}{max width=\textwidth}
+\begin{tikzpicture}[font=\footnotesize,>={Stealth[length=2mm]},
+ box/.style={draw=black!45,rounded corners=2pt,align=center,inner sep=3.5pt,minimum height=8mm,fill=white},
+ hl/.style={box,draw=acc,thick},lab/.style={font=\scriptsize,text=black!70,align=center}]
+\node[box,text width=21mm] (task) at (0,0.75) {Task description\\[-1pt]\scriptsize all rules stated};
+\node[box,text width=21mm] (samp) at (0,-0.75) {Sample\\[-1pt]\scriptsize at most 3\% of the rows};
+\node[box,text width=23mm] (agent) at (3.3,0) {Coding agent\\[-1pt]\scriptsize writes, runs, corrects};
+\node[box,text width=18mm] (sol) at (6.2,0) {\texttt{solution.py}\\[-1pt]\scriptsize unchanged};
+\node[hl,text width=26mm] (t1) at (9.2,0.75) {Traced run\\[-1pt]\scriptsize on the sample};
+\node[hl,text width=26mm] (t2) at (9.2,-0.75) {Traced run\\[-1pt]\scriptsize on the complete data};
+\node[hl,text width=24mm] (gap) at (12.6,0) {Coverage gap\\[-1pt]\scriptsize events seen only on the complete data};
+\node[box,text width=20mm] (flag) at (15.7,0) {Flagged script\\[-1pt]\scriptsize rule, table, column, number of rows};
+\node[box,text width=26mm] (full) at (9.2,-2.15) {Complete data\\[-1pt]\scriptsize never shown to the agent};
+\draw[->] (task.east) -- (agent); \draw[->] (samp.east) -- (agent);
+\draw[->] (agent) -- (sol);
+\draw[->] (sol.east) -- (t1.west); \draw[->] (sol.east) -- (t2.west);
+\draw[->] (full) -- (t2);
+\draw[->] (t1.east) -- (gap.west); \draw[->] (t2.east) -- (gap.west);
+\draw[->] (gap) -- (flag);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{\emph{The detector compares two executions of the same script, not the script with an answer.} Left: how the script is produced. Right (blue): the script runs once on the sample and once on the complete data under a tracer that counts row-level events. An event that occurs on the complete data and never on the sample was never exercised when the agent checked its work.}
+\label{fig:overview}
+\end{figure*}
+
+The idea of this paper is that such errors share one observable property. The script meets something on the complete data that it never met on the sample: a key without a match, a group key that is empty, a join that multiplies rows. We call this a \emph{coverage gap}. It can be observed by running the script twice and counting, as Figure~\ref{fig:overview} shows. Table~\ref{tab:preview} lists the main results. The contributions are as follows.
+
+\begin{table}[!t]
+\centering\small
+\caption{\emph{Main results: silent errors are common when the sample hides a situation; a strong agent's output exposes them when the rules are stated, and no check finds all of them when a rule is omitted.} $^\dagger$~Version chosen after most held-out results were known. Held out: the flight and weather domains.}
+\label{tab:preview}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.6\columnwidth}>{\raggedright\arraybackslash}p{0.33\columnwidth}@{}}
+\toprule
+Question & Result \\
+\midrule
+Delivered scripts that are silently wrong, three open-weight agents & \V{open.all.p}\% (\V{open.all.s} of \V{open.all.n}) \\
+\quad situation absent from the sample & \V{open.hid.p}\% \\
+\quad two or three affected rows in the sample & \V{open.vis.p}\% \\
+Same, Claude Sonnet 5.5 & \V{son.tot.p}\% (\V{son.tot.s} of \V{son.tot.n}) \\
+\midrule
+\multicolumn{2}{@{}l}{\emph{Silent errors found / correct scripts flagged, held out}} \\
+Detector, seven frozen rules (criterion not met) & \V{e2.held.our.any} / \V{e2.held.our.fpr}\% \\
+Detector, six rules$^\dagger$: five execution rules & \V{abl.dyn.held.rec} / \V{abl.dyn.held.fpr}\% \\
+\quad with the static day-boundary rule & \V{e2.held.six.any} / \V{e2.held.six.fpr}\% \\
+\quad only scripts evaluated after the choice & \V{after.six.f} of \V{after.pos} / \V{after.six.fp}\% \\
+Input validation & \V{e2.held.b2.any} / \V{e2.held.b2.fpr}\% \\
+Review of the code by Claude Sonnet 5.5 & \V{e5.son.held.rec} / \V{e5.son.held.fpr}\% \\
+Comparison with a Claude Sonnet 5.5 run & \V{sec.son.rec} / \V{sec.son.fpr}\% \\
+\midrule
+Claude Sonnet 5.5, rule not in the description & \V{e4.all.p}\% (\V{e4.all.s} of \V{e4.all.n}) \\
+\quad found by six rules$^\dagger$ / informed second implementation / either & \V{e4.six.f} / \V{e4.ref.f} / \V{e4.refsix.f} of \V{e4.all.s} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{enumerate}
+\item \textbf{A benchmark that controls what the sample shows} (Section~\ref{sec:bench}). \V{nt.all} tasks from \V{ntmpl} templates, on synthetic retail data and on real flight and weather records. For each template the text is identical across variants; only the data change. A script is right or wrong by the stated rules, checked by two independent reference programs.
+\item \textbf{A measurement} (RQ1, Section~\ref{sec:prev}) on \V{runs.all} agent runs with three open-weight models and one commercial model. Two or three affected rows in the sample are enough to make most silent errors visible.
+\item \textbf{A detector without reference answers} (RQ2, Section~\ref{sec:method}) based on the coverage gap, with rules fixed on one domain and then tested on two others (Section~\ref{sec:det}). The frozen version fails its criterion. We report it, a version with six rules chosen afterwards, and the scripts that could still test that choice.
+\item \textbf{A comparison of checks} (RQ2 and RQ3, Sections~\ref{sec:def}, \ref{sec:det} and~\ref{sec:undoc}). Checks that read only the data, or only the code, have limits that we state as two propositions. A second implementation by a strong agent is the best check when the rules are stated; when a rule is omitted, it and the detector find different errors.
+\end{enumerate}
+
+The success criteria for the open-weight agents and the detector were written down before the runs they concern. Experiments added later had a written protocol but no success criterion. Table~\ref{tab:dev} lists the deviations from the protocol; the main one, the choice of the six-rule detector, is marked wherever it is used.
+
+\section{Related work}
+
+Prior work checks the input data, checks the final answer, or explains where a row came from; Table~\ref{tab:related} places our question among these.
+
+\begin{table}[!t]
+\centering\small
+\caption{\emph{How our question differs from the closest earlier work.} Among the work we found, none combines the three properties on the right for scripts written by agents. ``Unseen data'': the code is judged on data its author did not see. ``No answer'': no reference result is needed at detection time.}
+\label{tab:related}
+\begin{adjustbox}{max width=\columnwidth}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.36\columnwidth}>{\raggedright\arraybackslash}p{0.31\columnwidth}ccc@{}}
+\toprule
+Work & Looks at & Unseen data & No answer & Agent code \\
+\midrule
+Data validation \citep{schelter2018deequ,song2021autovalidate,he2023history} & input tables & yes & yes & no \\
+Task-aware data tests \citep{chen2026prisma} & input tables, code & yes & yes & no \\
+Pipeline inspection \citep{grafberger2022mlinspect,schelter2023arguseyes} & operators of ML pipelines & no & yes & no \\
+Data-agent benchmarks \citep{jin2025elt,lei2024spider2,huang2024dacode} & final answer & no & no & yes \\
+Replay under late arrival \citep{kothari2026arrival} & final table & yes & no & yes \\
+Join traps in SQL \citep{mahran2026trap} & one query & no & yes & yes \\
+Runtime checks of analysis steps \citep{fail2026loudly} & typed operators & no & yes & yes \\
+\textbf{This paper} & row events in two executions & yes & yes & yes \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table}
+
+\textbf{Agents for data work.} Benchmarks moved from single functions \citep{lai2022ds1000} to multi-step analysis \citep{huang2024dacode,jing2024dsbench}, enterprise SQL \citep{lei2024spider2} and whole extract--load--transform pipelines \citep{jin2025elt}. Language models and agents also clean tables directly \citep{narayan2022wrangle,bendinelli2025clean,cleaning2026tkde}, and TabClean reuses programs that a model synthesised and checked on a few rows \citep{wang2026tabclean}. \citet{dataagents2026tkde} describe agentic data systems; \citet{zhu2025dataagents} survey data agents. These benchmarks grade a result on the data the agent worked with. \citet{liu2023evalplus} showed for short functions that programs which pass the given tests often fail on more inputs. We ask the corresponding question for data, where the ``more inputs'' are the rows left out of the sample.
+
+\textbf{Silent failures.} \citet{kothari2026arrival} replays agent-written pipelines under late, repeated and reordered delivery and finds that 7 to 79\% of those certified by one execution end in a wrong table. For one model, a warning about the hazard turned many silent failures into crashes. The cause there is time; here the script runs once, on a complete batch. \citet{li2026silent} find at least one silent failure, such as leakage, in half of the modelling pipelines they generated. \citet{mahran2026trap} studies joins that repeat rows in generated SQL and gives the model dependencies computed from the data. \citet{fail2026loudly} let an agent act only through typed operators that are checked against observations of the files it analyses, and \citet{rewolinski2026sanity} propose perturbation checks for agentic data science that need no reference answer. Our agent writes ordinary Python, is done before the complete data appear, and is not modified.
+
+\textbf{Data validation and profiling.} Deequ \citep{schelter2018deequ} and later systems \citep{song2021autovalidate,he2023history} learn constraints from earlier data and test new batches. Language models can write such rules \citep{glock2026ledqer} or derive them from the code that consumes the data \citep{chen2026prisma}. Profiling surveys cover the underlying statistics \citep{abedjan2015profiling}. A violated constraint says that the data changed, not that a given script mishandles the change. A careful script meets the same orphan keys as a careless one, so a check on the input gives both the same verdict (Section~\ref{sec:det}).
+
+\textbf{Provenance and debugging.} Lineage links output rows to input rows \citep{cui2003lineage,green2007semirings}, also in Spark \citep{interlandi2015titian,gulzar2016bigdebug}; \citet{grafberger2022mlinspect} and \citet{schelter2023arguseyes} inspect machine-learning pipelines for distribution shifts and leakage. Transformation errors have long been treated as a part of warehouse loading \citep{vassiliadis2009etl}. We use the lightest form of provenance, a row number per input table and a few counters, and the element we add is the comparison of two executions.
+
+\textbf{Testing without an oracle.} The lack of a reference answer is the oracle problem of testing \citep{barr2015oracle}. Differential testing runs several implementations on the same input and treats disagreement as a fault \citep{mckeeman1998differential}; metamorphic testing checks relations between the outputs of related inputs \citep{chen2018metamorphic}. Coverage criteria judge a test set by the parts of the program it exercises \citep{zhu1997coverage}. Our coverage gap turns the question around: it asks which row events of the production run the test run never exercised. For data-wrangling code written by people, \citet{yang2021subtle} found that subtle mistakes such as wrong joins or lost rows are common and hard to see in the code, and \citet{yang2022leakage} detected data leakage in notebooks by static analysis. Independent programs can check each other \citep{avizienis1985nversion}, although their faults are correlated \citep{knight1986independence}; the same holds for programs written by coding agents \citep{ron2026nversion}. Sampling several model outputs and voting follows the same idea \citep{wang2022selfconsistency,chen2022codet}. We use agreement and a second implementation by a stronger agent as baselines. Models can repair code from execution feedback \citep{shinn2023reflexion,chen2023selfdebug}, but gains are limited by the quality of the feedback \citep{olausson2023repair}. A silent error gives no feedback at all.
+
+\section{Silent errors and coverage gaps}
+\label{sec:def}
+
+\textbf{Definitions.} A task fixes a correct transformation $g$ from input tables to an output table. The complete data are $D$; the agent sees the description and a sample $S$, and delivers a script $f$. We say that $f$ is \emph{vetted} if $f(S)=g(S)$: whoever checks the script on the sample has no reason to reject it. A vetted script has a \emph{silent error} if it runs on $D$ without an exception, returns the declared columns, and $f(D)\neq g(D)$. Table~\ref{tab:notation} collects the notation.
+
+\begin{table}[!t]
+\centering\small
+\caption{\emph{Notation.}}
+\label{tab:notation}
+\begin{tabular}{@{}ll@{}}
+\toprule
+$D$, $S$ & complete data; sample given to the agent \\
+$g$, $f$ & correct transformation; script of the agent \\
+$e\in E$ & kind of row event, e.g.\ a row dropped by a join \\
+$n_e(f,X)$ & rows affected by $e$ when $f$ runs on $X$ \\
+$m_e(f,X)$ & rows present at the operation where $e$ is counted \\
+$r_e(f)$ & coverage gap of $e$, Equation~\ref{eq:gap} \\
+$s(f)$ & score of the script, Equation~\ref{eq:score} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{What a check on the sample proves.} Let $e$ be a kind of event that can happen to a row while $f$ runs, and let $n_e(f,X)$ be the number of rows it affects on data $X$. If $n_e(f,S)=0$, the agreement $f(S)=g(S)$ was reached without this event, so the way $f$ treats it has not been exercised. If in addition $n_e(f,D)>0$, the script now does something that no execution has checked. This is the coverage gap,
+\begin{equation}
+r_e(f)=\begin{cases} n_e(f,D)/m_e(f,D) & \text{if } n_e(f,S)=0,\\ 0 & \text{otherwise,}\end{cases}
+\label{eq:gap}
+\end{equation}
+where $m_e$ is the number of rows at the operation where $e$ is counted. If $e$ occurs at several operations of one script, the operation with the largest share $n_e/m_e$ is used, and $n_e(f,S)=0$ must hold at all of them; an operation without rows contributes nothing. The definition needs neither $g$ nor the agent's account of its work. A gap is not proof of an error, since dropping a row can be right. How well it separates wrong from right scripts is an empirical question (Section~\ref{sec:det}).
+
+\textbf{What each kind of check can know.} Checks differ in what they read. Table~\ref{tab:sees} sorts them, and two limits follow directly.
+
+\emph{Proposition 1.} A check that reads $S$ and $D$ but not $f$ gives the same score to a wrong and to a correct script for the same task. Its probability of ranking the wrong one higher, with ties counted as one half, is therefore exactly $1/2$ within a task.
+
+\emph{Proposition 2.} Let $D_1$ and $D_2$ both extend $S$, with $f(D_1)=g(D_1)$ and $f(D_2)\neq g(D_2)$. A check that reads the description, $S$ and $f$, but not the complete data, gives the same verdict in both cases, so it is wrong in one of them.
+
+Both hold because the input of the check is the same in the two cases. Both are simple, but they decide what a comparison of methods can show. Every silent error supplies a pair for Proposition~2: take $D_1=S$, where the script is right because it is vetted, and $D_2=D$. Testing on the sample and reviewing the code both belong here. Validation of the input belongs to Proposition~1. Only a check that combines the script with the complete data escapes both limits.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{What each check reads, and the limit that follows.} Of these checks, only the coverage gap relates what the script does to what the data contain; a second implementation needs another program that gets the task right. The static day-boundary rule of the detector also reads the time zone named in the description.}
+\label{tab:sees}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}lcccl@{}}
+\toprule
+Check & $S$ & $D$ & $f$ & Limit \\
+\midrule
+Tests on the sample & yes & no & yes & Proposition 2 \\
+Review of the code by a model & only that $f(S)$ is right & no & yes & Proposition 2 \\
+Validation of the input data & yes & yes & no & Proposition 1 \\
+Checks of the output table & no & output $f(D)$ only & output only & a wrong number looks like a right one \\
+Agreement of several scripts & no & outputs $f_i(D)$ only & outputs only & cost; shared mistakes \\
+Second implementation by a strong agent & no & output $f'(D)$ & output only & cost; shared omissions \\
+\textbf{Coverage gap} & yes & yes & yes & errors without a row event \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table*}
+
+\textbf{When samples miss a situation.} A random sample of $n$ rows contains none of the rows affected at rate $p$ with probability $(1-p)^n$, so about $3/p$ random rows are needed to see one of them with 95\% probability. Samples are often not random: the first rows of a file, or one day. Table~\ref{tab:miss} applies these two choices and random rows, at 100 and 1{,}000 rows where a size applies, to two public datasets as published. The first 100 rows miss \V{miss.head100} of the \V{miss.n} situations, and one day of weather reports usually contains no missing temperature. A random sample of 1{,}000 rows misses only the rare ones. Our benchmark fixes the two ends of this range, a sample without affected rows and one with two or three, rather than modelling how samples are drawn.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Common ways to take a sample miss situations that real data contain.} Missed: the sample holds no affected row. Seen: it holds at least one. Percentages: how often the situation is missed (one day, over the 365 days; random rows, exact). Source files as published, nothing injected. The weather file codes a missing temperature as $+9999$ tenths of a degree; our tasks write it as 999.9.}
+\label{tab:miss}
+\begin{adjustbox}{max width=\textwidth}\tabin{miss}\end{adjustbox}
+\end{table*}
+
+\section{Benchmark}
+\label{sec:bench}
+
+A task is a template, a data situation and a variant, so that two variants differ in the data only. For each template and each situation that changes its answer there are three variants: \emph{hidden} at 1\% and at 10\% of the affected table, and \emph{in-sample} at 10\%, with two or three affected rows in the sample. Each template also has a \emph{control} task without any situation. This gives \V{nt.hid} hidden, \V{nt.vis} in-sample and \V{nt.none} control tasks. Table~\ref{tab:bench} gives the sizes.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Three domains, \V{nt.all} tasks: one to develop the detector, two held out.} Sample: rows of the largest table given to the agent.}
+\label{tab:bench}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}llll@{}}
+\toprule
+& Retail & Flights & Weather \\
+\midrule
+Role & development & held out & held out \\
+Source & TPC-H generator, changed & nycflights13 & NOAA ISD 2023 \\
+Records & synthetic & real & real \\
+Tables & 5 & 4 & 3 \\
+Rows, largest table & 299{,}814 & 100{,}000 & 446{,}083 \\
+Rows in the sample of a control task & 8{,}914 & 3{,}000 & 1{,}727 \\
+Templates & 8 & 6 & 6 \\
+Tasks (dropped in screening) & \V{nt.retail} (\V{ndrop.retail}) & \V{nt.flights} (\V{ndrop.flights}) & \V{nt.weather} (\V{ndrop.weather}) \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table*}
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Seven situations, each with the rule that the task description states.} The same sentence is given to the agent whether or not the situation occurs. Rates are 1\% or 10\% of the affected table.}
+\label{tab:hazards}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.13\textwidth}>{\raggedright\arraybackslash}p{0.23\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.14\textwidth}@{}}
+\toprule
+Situation & Retail & Flights & Weather & Typical mistake \\
+\midrule
+Superseded or corrected rows & customer has two rows; the latest is valid & aircraft registered again & corrected report for the same time & join multiplies rows \\
+Unmatched keys & order of an unknown customer counts as UNKNOWN & aircraft or airport not in the table & station not in the table & inner join drops rows \\
+Missing values & empty discount means 0; guest orders have no customer & cancelled flight has no delay & 999.9 means not measured & empty or coded value enters a mean \\
+Day boundary & time in UTC, business day in New York & same, real evening departures & some times in UTC, others with offset & date taken from the string \\
+Mixed units & prices in cents, weights in grams & distance in kilometres & temperature in Fahrenheit & unit column ignored or misapplied \\
+Leading zeros & postal code is text & (not natural here) & station number is text & read as a number \\
+Attribute changes over time & category valid from--to & seats after a refit & sensor offset after a change & join without the period \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Data.} The retail domain is derived from the TPC-H generator in DuckDB \citep{raasveldt2019duckdb}. The flights domain uses the 2013 departures from the three New York airports (nycflights13, public domain). The weather domain uses hourly routine reports of 64 United States airport stations from the Integrated Surface Database \citep{smith2011isd}. For each domain we keep a clean base in which none of the situations of Table~\ref{tab:hazards} occurs. For flights it is a random 100{,}000 of the departures left after this filter, for weather the first routine report of each hour with a temperature, at the 51 stations whose number does not start with 0. Where the source contains real cases we put those back: real evening departures, real aircraft numbers without a registration record, real stations whose number starts with 0. Affected rows are added to the clean base, so a table can have more rows than the base (101{,}000 flights in Figure~\ref{fig:example}).
+
+\textbf{Samples.} The sample holds 3\% of the customers with their orders (retail), 3\% of the flights with their aircraft and airports, or six stations on twelve days (weather, 0.4\% of the rows), always with all linked rows. In the \emph{hidden} variants no affected row is in it. In the \emph{in-sample} variants two or three affected rows are, and the generator keeps a draw only if one of our simple programs then fails on the sample, so the evidence is really there. Control tasks contain no situation at all.
+
+\textbf{Right and wrong.} The description states every rule of Table~\ref{tab:hazards} that concerns the tables the template reads, including the ones that do not occur, and is identical for all variants of a template. A careful reader can therefore write a correct script from the description alone. Each reference answer is computed twice, in SQL and in a separate dataframe program, and a task is kept only if both agree on the sample and on the complete data. We also wrote a careful and a careless script for every template. The careful one is correct on all \V{nt.all} tasks. The careless one is correct on the controls, and the \V{ndrop.all} of \V{nt.before} tasks on which no careless script fails were dropped, because there the situation does not change the answer. Our rates therefore refer to tasks in which the situation matters.
+
+\section{Detecting a coverage gap}
+\label{sec:method}
+
+The detector executes the script twice and compares counters. Besides the script and the two data sets it reads only the time zone named in the description; it reads no output of the agent and no reference. It has two kinds of rules: five count events during execution and follow Equation~\ref{eq:gap}, two are static and compare the data with the text of the script.
+
+\textbf{Tracing.} The script runs unchanged in a sandbox in which the dataframe library is wrapped. When a table is read, a hidden column with the row number is added. Each grouping, join, aggregation and write then updates the counters of Table~\ref{tab:rules} and passes the original result on. If the hidden column changes the output, the run is repeated without it; this happened in none of the \V{pd.all} evaluated scripts of the three domains, whose output was the same with and without the column.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{The seven rules fixed before the held-out evaluation: five count events during execution, two compare the data with the text of the script.} The gap condition removes events that the agent could have seen on the sample.}
+\label{tab:rules}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.16\textwidth}>{\raggedright\arraybackslash}p{0.36\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}>{\raggedright\arraybackslash}p{0.2\textwidth}@{}}
+\toprule
+Rule & Counted on the complete data & Rows compared with ($m_e$) & Gap condition \\
+\midrule
+Row multiplication & repeated row numbers of the finest table at a grouping or in the output & rows at that step & never on the sample \\
+Empty group key & rows discarded because a group key is empty & rows grouped & never on the sample \\
+Empty value in aggregate & rows with an empty number inside a sum or mean & rows aggregated & never on the sample \\
+Join drops rows & rows of the larger table without a partner & rows of the larger table & never on the sample \\
+Leading zero lost & text starting with 0 that was parsed as a number & rows read & never on the sample \\
+\midrule
+Day boundary & rows whose UTC date differs from the date in the declared zone; script has no zone conversion & rows of the table & no such row in the sample \\
+Unseen category & rows with a category value absent from the sample, in a column the script never names & rows of the table & by definition \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\textbf{Rules.} Row multiplication needs care, since a join to a detail table repeats the rows of the coarser table by design. We therefore look at the table whose row numbers repeat least; if even these repeat when a group is formed, the repetition has not been undone. The two static rules cover situations that leave no trace in the execution. A script that cuts the date out of a UTC string runs the same way on every row, so the day-boundary rule compares the data with the declared zone and checks whether the script converts at all. It applies when the description names one zone (an IANA name such as America/New\_York), a column holds UTC timestamps, and the script contains none of a fixed list of conversion calls (\texttt{tz\_convert}, \texttt{zoneinfo}, \texttt{pytz} and similar); it counts rows whose UTC date differs from the local date, and fires only if the sample has no such row. The rule for unseen categories was meant for a unit column that the script ignores: it counts values of a low-cardinality column that are absent from the sample, in a column whose name does not occur in the script. Unlike the day-boundary rule it uses nothing from the description, and it is the one that fails in Section~\ref{sec:det}.
+
+\textbf{Decision.} A script is flagged if any rule has a gap, and ranked by
+\begin{equation}
+s(f)=\sum_{e\in E} r_e(f).
+\label{eq:score}
+\end{equation}
+There are no weights and no threshold to tune. The output of the detector is the list of rules with the table, the column and the number of rows, for example ``1{,}002 of 100{,}000 rows were discarded by a grouping because the key was empty; this never happened on the sample''.
+
+\textbf{Cost.} Detection needs two traced executions of the script and no model call.
+
+\section{Experimental setup}
+\label{sec:setup}
+
+\textbf{Agents.} Table~\ref{tab:models} lists the models. The open-weight models run in mini-swe-agent, a minimal agent by the authors of SWE-agent \citep{yang2024sweagent}, in its mode that parses commands from text, and are served with vLLM \citep{kwon2023vllm}. The agent receives the description and the sample directory, executes shell commands in a sandbox without network access, and decides itself when it is done. The commercial model runs in its own command-line agent, restricted to one tool that executes commands in the same sandbox. Qwen3-Coder and Devstral-Small-2 ran every task three times, gpt-oss three times on retail and once on 118 of the 140 other tasks (the 22 missing ones are nearly all from the weather templates W05 and W06, not a random subset), Claude Sonnet 5.5 twice.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Agents: three open-weight models that fit on one 24\,GB card and one commercial model.} All runs: at most 30 minutes; 50 steps for the open-weight models.}
+\label{tab:models}
+\begin{adjustbox}{max width=\textwidth}
+\begin{tabular}{@{}llll@{}}
+\toprule
+Model & Weights & Sampling & Agent \\
+\midrule
+Qwen3-Coder-30B-A3B \citep{qwen3coder2025card} & 4 bit (AWQ) & $T{=}0.7$, $p{=}0.8$, $k{=}20$, rep.\ 1.05 & mini-swe-agent \\
+Devstral-Small-2-24B \citep{devstral2small2025card} & 4 bit (AWQ) & $T{=}0.15$ & mini-swe-agent \\
+gpt-oss-20b \citep{openai2025gptoss} & as released & $T{=}1.0$ & mini-swe-agent \\
+Claude Sonnet 5.5 & commercial & default & Claude Code, one tool \\
+\bottomrule
+\end{tabular}
+\end{adjustbox}
+\end{table*}
+
+\textbf{Outcome classes.} After a run, the script is executed on the sample and on the complete data. \emph{Crash}: an exception, a time-out, no output or wrong columns in either. \emph{Wrong on the sample}: both run, the sample result is wrong; the agent could have noticed. \emph{Silent error}: as defined in Section~\ref{sec:def}. \emph{Correct}: both results are right. Numbers are compared with the tolerance of the stated rounding. A script counts as \emph{delivered} if the agent declared the task finished and left a script.
+
+\textbf{Baselines for detection.} \emph{Output checks}: the result is not empty, has no empty cells and no repeated key. \emph{Input validation}: constraints learnt from the sample (completeness, uniqueness, value sets, text length, foreign keys), in the manner of Deequ \citep{schelter2018deequ}, tested on the complete data. \emph{Agreement}: the share of other scripts for the same task with a different output on the complete data, either the other two runs of the same model or all other runs of the open-weight models (up to eight on retail, up to six in the held-out domains); a script is flagged when more than half differ. \emph{Second implementation}: the output on the complete data is compared with that of one Claude Sonnet 5.5 run for the same task, and the script is flagged if they differ; this comparison uses saved outputs and was added after the other analyses were complete. \emph{Model review}: one call to a model that reads the description and the script, is told that the complete data may contain situations absent from the sample, and returns the probability that the result will be wrong; we flag from 50\% on. The reviewer is Claude Sonnet 5.5.
+
+\textbf{Evaluation.} Positives are vetted scripts with a silent error, negatives are correct scripts. As planned, this includes \V{undel.pos} wrong and \V{undel.neg} correct scripts whose agent stopped without declaring the task finished; leaving them out changes little (supplement). We report the share of silent errors that are flagged (found), the share of correct scripts that are flagged (FPR), the recall when the score threshold is chosen so that the FPR is at most 10\% (R@10), and the area under the ROC curve (AUROC). Claude Sonnet 5.5 reviewed all scripts with a silent error and a random 20\% of the delivered correct ones per model and domain; these are weighted back. R@10 and AUROC describe the ranking; a threshold taken from the evaluation data is not one that a user could have set. Runs of one task are not independent, so intervals come from a bootstrap over tasks \citep{field2007clustered}; for the main numbers we also give the wider intervals from a bootstrap over the \V{ntmpl} templates. A rate of zero gets the upper bound $3/n$ for $n$ tasks (rule of three).
+
+\textbf{Criteria fixed in advance.} The benchmark rules, the outcome classes, the detection rules and two success criteria were written before the runs of the open-weight agents. (i)~At least 5\% of the delivered scripts of the open-weight agents are silently wrong, and more when the situation is hidden. (ii)~At a false-positive rate up to 10\% the detector finds at least 15 points more than the best baseline of equal cost, and the AUROC intervals do not overlap. The detector was developed on retail runs and frozen before any agent ran in the other two domains. Table~\ref{tab:dev} lists what changed afterwards.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Deviations from the protocol.} Details are in the supplement, which also lists three changes to the set-up that were made before any number they affect was computed (screening of tasks, the time zone of the machine, a check of the second computer).}
+\label{tab:dev}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.3\textwidth}>{\raggedright\arraybackslash}p{0.33\textwidth}@{}}
+\toprule
+Change & When & Consequence \\
+\midrule
+Six-rule detector reported as a main result & after \V{before.pos} of \V{e2.held.pos} silent errors and \V{before.neg} of \V{e2.held.neg} correct held-out scripts were evaluated & marked $^\dagger$; tested only on later scripts (\V{after.pos} errors) and Section~\ref{sec:undoc} \\
+Time limit of detector runs raised from 300 to 1{,}800\,s & after the first retail evaluation & slow correct scripts no longer count as not flagged, which had favoured the detector \\
+Comparison within tasks specified & after the retail detection results & reported as exploratory \\
+Claude Sonnet 5.5: two runs per task instead of three & after 435 of 436 runs, none silently wrong & fewer runs; no effect on any criterion \\
+gpt-oss-20b: one run per held-out task, 118 of 140 tasks & before any held-out detection result & missing tasks are nearly all from W05 and W06 \\
+Commercial model, review, ablation, omitted rules, overhead & added after the retail results & protocol written before each, no success criterion \\
+Two detection rules corrected (finest table; event never on the sample) & after a trial on four runs, before the retail evaluation & rules as in Table~\ref{tab:rules} \\
+Devstral-Small-2: 11 runs discarded and repeated with fewer parallel sessions & during the runs; they had timed out waiting for memory & no other change \\
+Template W05: threshold of valid observations raised from 20 to 24 & before any agent saw the task & real station-days never fell below 20 \\
+Study of repair with the detector's findings & planned; not complete & nothing reported \\
+Second implementation (Sections~\ref{sec:det}, \ref{sec:undoc}) & added after the other analyses, on saved outputs & no success criterion \\
+Share of wrong rows counted per row, not per cell & after the first version & no script changed its class \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+\section{RQ1: How often are scripts silently wrong?}
+\label{sec:prev}
+
+When the sample hides the situation, \V{open.hid.p}\% of the delivered scripts of the open-weight agents are silently wrong; when it shows two or three affected rows, \V{open.vis.p}\%. The overall rate depends on the mix of our tasks.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{\V{open.all.p}\% of the scripts delivered by open-weight agents are silently wrong; the rate is \V{open.hid.p}\% for situations that are absent from the sample and \V{open.vis.p}\% for those that are in it.} Classes among delivered scripts. Intervals: bootstrap over tasks; for a rate of zero, the upper bound by the rule of three. $^\dagger$~62 of the 84 weather tasks.}
+\label{tab:e1}
+\begin{adjustbox}{max width=\textwidth}\tabin{e1}\end{adjustbox}
+\end{table*}
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.72\textwidth]{fig_outcomes}
+\caption{\emph{Silent errors are a visible part of all runs for the open-weight agents, most of all on flight data for two of the three models.} Outcome of every run, including those that Table~\ref{tab:e1} leaves out because the agent did not declare the task finished; \V{undel.silent} of these left a script with a silent error.}
+\label{fig:outcomes}
+\end{figure}
+
+\textbf{Rate.} Table~\ref{tab:e1} and Figure~\ref{fig:outcomes} give the counts. Over the three open-weight agents and our task mix (\V{nt.hid} hidden, \V{nt.vis} in-sample and \V{nt.none} control tasks), \V{open.all.s} of \V{open.all.n} delivered scripts (\V{open.all.p}\%, 95\% interval \V{open.all.lo} to \V{open.all.hi}) were silently wrong, which meets criterion~(i). The interval over templates is \V{open.all.tlo} to \V{open.all.thi}. The models did not run the same number of tasks; with one run per model on the \V{common.tasks} tasks that all three ran, the rate is \V{common.first.p}\% (\V{common.first.s} of \V{common.first.n}). In the retail domain alone the rate was \V{open.retail.p2}\%, just under the 5\% of criterion~(i); in the two domains with real records it was \V{open.new.p}\%. Among the delivered scripts that are right on the sample and run on the complete data without an error, it was \V{open.vetted.p}\%. In \V{test.sw}\% of the cases the agent had run its script on the sample before it declared the task finished.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.72\textwidth]{fig_hidvis}
+\caption{\emph{Two or three affected rows in the sample turn most silent errors into visible ones.} Same templates, same descriptions; only the sample differs.}
+\label{fig:hidvis}
+\end{figure}
+
+\textbf{The effect of the sample.} Figure~\ref{fig:hidvis} compares variants of the same templates. With the situation absent from the sample \V{open.hid.p}\% of the delivered scripts were silently wrong, with a few affected rows present \V{open.vis.p}\%. On control tasks it was \V{open.none.p}\% (\V{open.none.s} of \V{open.none.n}). In this single case the script compares UTC timestamps with a local quarter and excludes the last day. The presence of affected rows does not mean that the agent gets the task right. The share of delivered scripts that crash or are wrong on the sample was \V{open.vis.loud}\% with the situation in the sample and \V{open.hid.loud}\% without. But these errors can be found by looking.
+
+\textbf{Rare situations are not safer.} Hidden situations that affect 1\% of the rows gave \V{open.hid.r1.p}\% silent errors, those that affect 10\% gave \V{open.hid.r10.p}\%.
+
+\begin{figure}[!t]
+\centering\includegraphics[width=0.72\textwidth]{fig_heat}
+\caption{\emph{Day boundaries, leading zeros and missing values cause most silent errors, but not in every domain.} Hidden variants, open-weight agents: share of delivered scripts that are silently wrong.}
+\label{fig:heat}
+\end{figure}
+
+\textbf{Which situations.} Figure~\ref{fig:heat} breaks the hidden variants down. In the flights domain the day boundary fails in \V{hz.H4_tz.flights}\% of the delivered scripts although the rule is one sentence in the description. Superseded rows, which cost a join, are handled well.
+
+\textbf{How wrong.} In the median silent error \V{mag.med}\% of the output rows were wrong, missing or extra (quartiles \V{mag.q1} and \V{mag.q3}\%). In \V{mag.gt50}\% of them this was more than half of the rows, in \V{mag.lt10}\% fewer than 10\%, which would be hard to notice by inspection.
+
+\textbf{A commercial model.} Claude Sonnet 5.5 delivered \V{son.tot.n} scripts and none of them was silently wrong. All were correct on the complete data, also where the sample gave no hint of the situation. With the \V{nt.all} tasks as independent units the rule of three bounds its rate at \V{son.ub}\%, with the \V{ntmpl} templates as units at \V{son.ub.t}\%. The decision to run each task twice instead of three times was made after 435 of the 436 runs, none of them silently wrong (Table~\ref{tab:dev}). This is one model in one agent, and the code of this study was written with the help of Claude models (declaration at the end of the article). The result shows that a stated rule can be enough for a strong agent, not that it always is. Section~\ref{sec:undoc} asks what happens when the rule is not stated.
+
+\section{RQ2: Does the detector find them?}
+\label{sec:det}
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{In the held-out domains the seven frozen rules flag half of the correct scripts and miss criterion~(ii); without the rule for unseen categories$^\dagger$ \V{e2.held.six.any}\% of the silent errors are found at \V{e2.held.six.fpr}\% false positives.} $^\dagger$~Chosen after most held-out results were known. Found, FPR and R@10 in \%. Positives and negatives: \V{e2.dev.pos} and \V{e2.dev.neg} (retail), \V{e2.held.pos} and \V{e2.held.neg} (held out); for the agreement of 3 runs, which needs a second run of the same model, \V{e2.dev.b3.np} and \V{e2.dev.b3.nn}, \V{e2.held.b3.np} and \V{e2.held.b3.nn}.}
+\label{tab:e2}
+\begin{adjustbox}{max width=\textwidth}\tabin{e2}\end{adjustbox}
+\end{table*}
+
+\textbf{Development domain.} On retail the detector found \V{e2.dev.our.rec}\% of the silent errors and flagged \V{e2.dev.our.fpr}\% of the correct scripts (Table~\ref{tab:e2}). The output checks found none: silent errors have the right shape. Input validation flagged \V{e2.dev.b2.any}\% of the wrong and \V{e2.dev.b2.fpr}\% of the correct scripts, because the situation is in the data whether or not the script handles it. All false positives of the detector, \V{rule.dev.unseen_category.fp} in number, came from the rule for unseen categories, which found no error. This was the moment to remove it, and we did not.
+
+\textbf{Held-out domains.} The frozen detector did not meet criterion~(ii). It flagged \V{e2.held.our.any}\% of the silent errors and \V{e2.held.our.fpr}\% of the correct scripts. With the threshold set for at most 10\% false positives it found \V{e2.held.our.rec}\%, less than input validation (\V{e2.held.b2.rec}\%). We report this as a failed test of the frozen detector. The rule for unseen categories fired on \V{uc.fp} of the \V{fp.seven} correct scripts that were flagged, and in all of these cases it named one of two columns: the airline code, because one small airline occurs in no sample, and the time zone of a station. The scripts do not use these columns and are correct without them, so across tasks the rule raises an alarm for scripts that rightly ignore a column. Within a task it still helps to separate wrong from correct scripts (paragraph \emph{Within a task} below). Of the \V{uc.only} silent errors that only this rule flagged, \V{uc.only.col} were flagged for one of the two columns. For the flight scripts the airline code has nothing to do with the mistake; for the weather scripts the station's time zone is a column that a correct script uses.
+
+\textbf{Six rules$^\dagger$.} Without this rule the detector flagged \V{e2.held.six.any}\% of the silent errors in the held-out domains (Wilson 95\% interval \V{wil.held.six.f.lo} to \V{wil.held.six.f.hi}) and \V{fp.six} of \V{e2.held.neg} correct scripts (\V{e2.held.six.fpr}\%, \V{wil.held.six.p.lo} to \V{wil.held.six.p.hi}). The false-positive rate holds for our data, in which each task has one situation that changes the answer on a clean base; real data hold more differences that are harmless for a task. Most of the hits come from two situations: \V{rule.held.tz_boundary.tp} from the static rule for the day boundary and \V{rule.held.leading_zero_lost.tp} from lost leading zeros. The AUROC was \V{e2.held.six.au} (over templates \V{sixt.held.au.lo} to \V{sixt.held.au.hi}), against \V{e2.held.b2.au} for input validation. These values would satisfy criterion~(ii), but they are not a test of it: we chose this version after seeing the results of \V{before.pos} of the \V{e2.held.pos} silent errors and \V{before.neg} of the \V{e2.held.neg} correct scripts. Three sets had not been evaluated at that moment. On the remaining held-out scripts, all from the weather domain and thus not a new domain, it found \V{after.six.f} of \V{after.pos} silent errors (\V{after.six.rec}\%, Wilson interval \V{wil.after.six.lo} to \V{wil.after.six.hi}) and flagged \V{after.six.fp}\% of \V{after.neg} correct scripts (seven rules: \V{after.seven.f} errors found, \V{after.seven.fp}\% false positives). We take this lower value, not \V{e2.held.six.any}\%, as the estimate for a new domain of this kind. The \V{front.n} scripts of Claude Sonnet 5.5, the first run of every task in all three domains, are all correct and test only false alarms: it flagged \V{front.six.fp}\% of them (seven rules: \V{front.seven.fp}\%). The third set is the experiment of Section~\ref{sec:undoc}.
+
+\begin{figure*}[!t]
+\centering\includegraphics[width=0.86\textwidth]{fig_cost}
+\caption{\emph{When at most 10\% of the correct scripts may be flagged, the six rules$^\dagger$ have the highest recall in the held-out domains, but their interval overlaps those of input validation and agreement; on retail agreement is better.} Points: recall at that false-positive rate (R@10); bars: 95\% intervals over tasks. On retail both versions of the detector have the same recall.}
+\label{fig:cost}
+\end{figure*}
+
+\textbf{Cost.} Comparing the outputs of all runs for a task, up to nine, found \V{e2.dev.b4.any}\% of the silent errors on retail at \V{e2.dev.b4.fpr}\% false positives, better than our detector. In the held-out domains, with up to seven runs per task, it found \V{e2.held.b4.any}\% at \V{e2.held.b4.fpr}\%, and three runs of the same model found \V{e2.held.b3.any}\% at \V{e2.held.b3.fpr}\%. Over all thresholds the agreement of all runs and the six rules are then about equal (AUROC \V{e2.held.b4.au} and \V{e2.held.six.au}); at no more than 10\% false positives agreement finds \V{e2.held.b4.rec}\% and the six rules \V{e2.held.six.rec}\% (Figure~\ref{fig:cost}).
+
+\textbf{Shared mistakes.} The two methods miss different errors. Agreement fails where the models make the same mistake: for \V{tzf.same} of the \V{tzf.n} day-boundary errors on flights, at least half of the other scripts for the task returned the same wrong output. The six rules found \V{tzf.six} of them. On weather it is the reverse. The rules missed all \V{tzw.n} day-boundary errors, and for \V{tzw.sameword} of them did half of the other scripts agree with the wrong output. Flagging a script when either method does finds \V{comb.f} of the \V{e2.held.pos} silent errors, with \V{comb.fp} false alarms among \V{e2.held.neg} correct scripts. Programs written independently by people show correlated faults as well \citep{knight1986independence}.
+
+\textbf{A second implementation by a strong agent.} Claude Sonnet 5.5 made no silent error when the rules were stated (Section~\ref{sec:prev}). Comparing each script's output on the complete data with that of one Claude run for the same task therefore flagged all \V{sec.son.pos} silent errors in the held-out domains and none of the \V{sec.son.neg} correct scripts. With a run of another open-weight model as the second implementation it found \V{sec.oth.rec}\% at \V{sec.oth.fpr}\% false positives, with another run of the same model \V{sec.same.rec}\% at \V{sec.same.fpr}\%. When the rules are stated and an agent that follows them is available, this is the better check, at the cost of one more agent run and one more execution on the complete data. It is only as good as the second agent: it inherits every rule that this agent omits, which is the situation of Section~\ref{sec:undoc}.
+
+\begin{table}[!t]
+\centering\small
+\caption{\emph{Six rules fire almost only on wrong scripts; the rule for unseen categories fires mostly on correct ones.} Number of runs on which each rule fired.}
+\label{tab:fires}
+\begin{adjustbox}{max width=\columnwidth}\tabin{rules_fire}\end{adjustbox}
+\end{table}
+
+\begin{table}[!t]
+\centering\small
+\caption{\emph{Leading zeros are always found and day boundaries often; mixed units and superseded rows are missed by the six rules, and so are most missing values in the held-out domains.} Silent errors and how many of them each version flagged. One retail error on a control task is not listed.}
+\label{tab:rh}
+\begin{adjustbox}{max width=\columnwidth}\tabin{rh}\end{adjustbox}
+\end{table}
+
+\textbf{Rules.} Table~\ref{tab:fires} shows which rules carry the result, and Table~\ref{tab:rh} what is missed. On retail the five rules that count execution events found \V{abl.dyn.dev.rec}\% on their own. In the held-out domains they found \V{abl.dyn.held.rec}\%. One reason is that \V{rh.held.H4_tz.n} of the \V{e2.held.pos} errors there concern the day boundary; the other is that more of the held-out errors compute a wrong value without a row event. A date cut out of a UTC string leaves no trace in the execution; the static rule for the time zone found \V{rule.held.tz_boundary.tp} of the \V{tzf.n} on flights, without a false alarm. It needs a zone that the description names. In the weather domain the description names no single zone, since every station has its own, given in a column. The rule never applies there, and all \V{tzw.n} weather errors of this situation, in which some times are written in UTC and others with an offset, are missed. The recall is therefore lower on weather, \V{six.weather.rec}\% against \V{six.flights.rec}\% on flights. The six rules also miss a wrong value that is computed without losing, repeating or skipping a row. A script that multiplies kilometres by 1.609 instead of dividing (\V{unit.mul} of the \V{unit.miss} missed unit errors), or that counts a cancelled flight as operated (\V{canc.n} of the \V{canc.miss} missed errors with missing values), triggers none of them.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{A model that reads the script finds the wrong ones, but in the held-out domains it also rejects most of the correct ones.} Found: silent errors flagged, in \%. FPR: correct scripts flagged, in \%. All rows use the same scripts, all silent errors and a weighted 20\% of the correct ones, so the detector's false-positive rates differ slightly from Table~\ref{tab:e2}.}
+\label{tab:review}
+\begin{adjustbox}{max width=\textwidth}\tabin{review}\end{adjustbox}
+\end{table*}
+
+\textbf{Reading the code instead.} Table~\ref{tab:review} compares the detector with a model that reviews the script against the description. Claude Sonnet 5.5 found \V{e5.son.held.rec}\% of the silent errors in the held-out domains and flagged \V{e5.son.held.fpr}\% of the correct scripts. A stricter threshold does not help: at no more than 10\% false positives the review finds \V{e5.son.held.r10}\% and the six rules \V{e5.son.held.six.r10}\%, because the reviewer is as sure about many correct scripts as about the wrong ones. Its reasons are mostly sound. Typical flagged scripts take the flight date from the UTC time or read the station number as an integer. Both break a rule of the description, but when the data hold no flight whose two dates differ and no station with a leading zero, the result is right. This is the case of Proposition~2: a reader of the code sees that a rule is broken and cannot see whether the data contain it. Over all thresholds the review and the six rules rank about equally (AUROC \V{e5.son.held.au} and \V{e5.son.held.six.au}). A review is the better tool for judging the code, the coverage gap for deciding which result to distrust today.
+
+\begin{table*}[!t]
+\centering\small
+\caption{\emph{Leaving out the rule for unseen categories changes the result most; the comparison with the sample run keeps the false alarms of the six rules low.} Found and FPR in \%. The last row is the version with six rules.}
+\label{tab:ablate}
+\begin{adjustbox}{max width=\textwidth}\tabin{ablate}\end{adjustbox}
+\end{table*}
+
+\textbf{Ablation.} Table~\ref{tab:ablate} removes parts of the method. Without the run on the sample, when events are counted on the complete data alone, the six rules raise many more false alarms: \V{abl.nogap6.dev.fpr}\% instead of \V{e2.dev.six.fpr}\% on retail and \V{abl.nogap6.held.fpr}\% instead of \V{e2.held.six.fpr}\% in the held-out domains, where they find \V{abl.nogap6.held.rec}\% of the silent errors instead of \V{e2.held.six.any}\%. Of the \V{ng6.x} held-out scripts flagged in addition, \V{ng6.tz} are flagged by the time-zone rule. All are flight scripts for tasks without the day-boundary situation; the rule fires on the update time of the aircraft table, a column that the task does not use and whose UTC and local dates differ in the sample as well. With all seven rules the held-out false-positive rate changes little, since the rule for unseen categories dominates it.
+
+\textbf{Within a task (exploratory).} The comparison above mixes tasks whose data contain a situation with tasks whose data do not. We therefore also pair each script with a silent error with every correct script for the same task, so that both meet the same data. With six rules the detector ranks the wrong one higher in \V{pair.dev.six}\% of \V{pair.dev.n} pairs on retail and \V{pair.held.six}\% of \V{pair.held.n} pairs in the held-out domains, with seven rules in \V{pair.dev}\% and \V{pair.held}\% (ties count one half). By Proposition~1 input validation reaches 50\%.
+
+\textbf{Overhead.} A traced execution on the complete data takes a median of \V{cost.ratio} times as long as the plain one (quartiles \V{cost.ratio.q1} and \V{cost.ratio.q3}). Both traced executions together take a median of \V{cost.sec} seconds per script. We have times for \V{cost.n} of the \V{e2.held.all} held-out scripts, the ones processed after the clock was added; on retail, twenty correct scripts needed more than 300 seconds (Table~\ref{tab:dev}).
+
+\section{RQ3: When the description omits the rule}
+\label{sec:undoc}
+
+Claude Sonnet 5.5 made no silent error in \V{son.tot.n} delivered scripts when every rule was stated. In practice the author of a task may not know what the complete data contain. We therefore took the hidden tasks at the 10\% rate, removed the sentences about the situation from the description, and left the rest of the text, the data and the reference unchanged (\V{e4.tasks} tasks, one run each; the day boundary of retail and flights is excluded, because without the definition of the business day there is no single right answer).
+
+\begin{table}[!t]
+\centering\small
+\caption{\emph{The strongest agent also delivers silent errors once the situation is not mentioned, and a review of the code hardly finds them.} Claude Sonnet 5.5, the same tasks with and without the sentence that states the rule. Silent errors per delivered script.}
+\label{tab:e4}
+\begin{adjustbox}{max width=\columnwidth}\tabin{e4}\end{adjustbox}
+\end{table}
+
+Table~\ref{tab:e4} shows the result: \V{e4.all.s} of \V{e4.all.n} delivered scripts (\V{e4.all.p}\%, interval \V{e4.all.lo} to \V{e4.all.hi}) were silently wrong, against \V{e4.twin.s} of \V{e4.twin.n} on the same tasks with the rule. Mixed units account for many of them; without the unit tasks the rate is \V{e4.nounit.p}\% (\V{e4.nounit.s} of \V{e4.nounit.n}). These are not failures to follow a stated rule: the result is wrong for the owner of the data, and the agent was not told. We therefore keep them apart from the rates of Section~\ref{sec:prev}. Someone who sees the complete data could have noticed some of them, such as a second value in a unit column or a key without a partner; others, such as 999.9 for a missing value, need knowledge that only the owner has. The six rules, fixed before these runs existed, flagged \V{e4.six.f} of the \V{e4.all.s} wrong scripts (\V{e4.six.rec}\%, Wilson interval \V{wil.e4.six.lo} to \V{wil.e4.six.hi}) and \V{e4.six.fp} of the \V{e4.ok.n} correct ones. A review by the same model, which found nearly all errors when the rules were stated, has no rule to check against here: it flagged \V{e4.rev.rec}\% of the wrong and \V{e4.rev.fpr}\% of the correct scripts.
+
+\textbf{The seventh rule has a use here.} With it, the detector flagged \V{e4.det.rec}\% of the wrong and \V{e4.det.fpr}\% of the correct scripts. The gain comes from mixed units. The rule flagged \V{e4.unit.seven} of \V{e4.unit.n} unit errors, \V{e4.unit.col} of them by naming the unit column itself. This is the case it was written for: the agent was not told that units vary, sees one unit in the sample, and never names the column. When the description states the units, the scripts do name it (\V{unit.named} of the \V{unit.held} held-out unit errors of Section~\ref{sec:det}), and the rule is silent about the unit even if they convert wrongly. Its false alarms are the same as before, the airline code and the time zone of a station.
+
+\textbf{A second implementation that sees a profile.} A second Claude run would share the omission. We therefore gave Claude Sonnet 5.5 the description, the sample and an automatic profile of how the complete data differ from the sample: new values in a column, a frequent value outside the range of the sample, new time offsets or text forms, text that starts with 0, keys that repeat or have no partner, each with up to three example rows. The profile is computed without the description, the scripts or our list of situations. The model was asked to decide what each difference most plausibly means and to write a complete solution; its output on the complete data was compared with each script's output. These solutions were right on \V{e4.ref.right} of the \V{e4.ref.nt} tasks. The comparison flagged \V{e4.ref.f} of the \V{e4.all.s} silent errors and \V{e4.ref.fp} of the \V{e4.ok.n} correct scripts; flagging when it or the six rules do found \V{e4.refsix.f} errors with \V{e4.ref.fp} false alarms. This check was added after the other analyses, has no success criterion, and rests on \V{e4.all.s} errors.
+
+\section{Discussion}
+
+\textbf{Implications for practitioners.} Three steps follow from the results. Put two or three rows of every situation that the rules mention into the sample; in our data this turned most silent errors into errors that are visible on the sample. Where the rules are stated and a strong agent is available, let it write the script too and compare the outputs on the complete data. Where rules may be missing, give that second agent a profile of the complete data, and trace the first run on the complete data against the run on the sample. The checks miss different errors, and none is complete: a rule that one agent overlooks is often overlooked by others.
+
+\textbf{Implications for tool builders.} Six of the seven rules depend on what the script does: they count what happens to its rows or, for the day boundary, check whether it converts the time zone. Written for synthetic orders, they raised almost no false alarm on real flights and weather records, although their recall fell from \V{e2.dev.six.any}\% to \V{e2.held.six.any}\% (six rules$^\dagger$), and to \V{after.six.rec}\% on the scripts evaluated after the choice. The seventh counts new values in columns that the script does not name. New values are normal in real data, and nothing in them says whether the task needs the column. We suggest this as a test for further rules: a rule should tell a wrong script from a correct one when both meet the same data. The seventh rule is still the only one that noticed a unit which the description did not mention (Section~\ref{sec:undoc}). The detector points to a risk and the rows concerned. A flag does not prove an error, and a script without a flag is not certified as correct. We would show the seventh rule as a separate notice, ``a column that the script ignores has new values'', and not count it as an alarm.
+
+\section{Threats to validity}
+\label{sec:threats}
+
+\textbf{Construct validity.} A script is right or wrong by the rules that the description states, and each reference answer is computed by two independent programs; a script that the data owner would accept for other reasons counts as wrong. Hidden variants contain no affected row by design, which a large random sample would rarely achieve (Table~\ref{tab:miss}), so our rates describe what happens when a situation is missed, not how often samples miss one. False-positive rates are measured on clean bases with one situation per task that changes the answer; real data hold more differences that are harmless for a task, and the \V{ndrop.all} tasks in which the situation did not change the answer were removed. The review baseline does not see a summary of the complete data, and its prompt says that they may contain new situations, which invites doubt.
+
+\textbf{Internal validity.} The version of the detector with six rules was selected with knowledge of most held-out results; only the scripts evaluated after the choice and the experiment of Section~\ref{sec:undoc} test it, and Table~\ref{tab:dev} lists every other change to the protocol. Claude models helped write the code of the study, including the task generator and the reference programs, and a Claude model is both the strongest agent and the reviewer; each reference answer was also computed by a second program, in SQL, and the detector reads no output of any model.
+
+\textbf{External validity.} The flight and weather records are real, but most situations are placed at set rates; only evening flights, unregistered aircraft and some stations are natural cases. There are three domains and twenty templates. The three open-weight models are small, their sampling settings are the ones their authors recommend, not equal ones, and the commercial model is one model in one agent. The tracer wraps one dataframe library; scripts that use another one are covered by the two static rules only (\V{pd.non} of \V{pd.all} evaluated scripts). The rules describe rows that vanish, multiply or are skipped; a wrong formula applied to every row leaves no such trace.
+
+\textbf{Conclusion validity.} Runs of one task are not independent, so intervals come from a bootstrap over tasks, and for the main rates also over templates. A rate of zero is bounded by the rule of three. The results of Section~\ref{sec:undoc} rest on \V{e4.all.s} silent errors and carry wide Wilson intervals.
+
+\section{Conclusion}
+
+Scripts that agents write on a sample can be wrong on the complete data without any sign. With every rule stated, \V{open.hid.p}\% of the scripts of three open-weight agents were silently wrong when the sample lacked the situation, and \V{open.vis.p}\% when it held two or three affected rows. A strong commercial agent made no such error, so its output exposed all errors of the others; once a rule was left out of the description, \V{e4.all.p}\% of its own scripts were silently wrong. Our coverage-gap detector, frozen before the held-out runs, missed its criterion. A six-rule version chosen afterwards found \V{after.six.f} of \V{after.pos} errors on scripts evaluated later at few false alarms. Where a rule is omitted, the detector and a second implementation that sees a profile of the complete data find different errors, and together \V{e4.refsix.f} of \V{e4.all.s}.
+
+\section*{Data and code availability}
+The task generator, the reference programs, the tracer and the detector, the baselines, all agent runs with their scripts, transcripts and outputs, and the script that computes every number, table and figure of this article are available at \url{https://github.com/tanxichu/silent-errors-agent-data-scripts} (code under the MIT licence, data under CC BY 4.0). The flight and weather records are public.
+
+\section*{CRediT authorship contribution statement}
+Xichu Tan: Conceptualization, Methodology, Software, Investigation, Formal analysis, Validation, Writing -- review \& editing.
+
+\section*{Declaration of competing interest}
+The author declares no competing interests and has no affiliation with the providers of the models studied.
+
+\section*{Funding}
+This research did not receive any specific grant from funding agencies in the public, commercial, or not-for-profit sectors.
+
+\section*{Declaration of generative AI and AI-assisted technologies in the manuscript preparation process}
+During the preparation of this work the author used Claude Opus~5.5 and Claude Sonnet~5.5 (Anthropic) in Claude Code to write and run the code of the study, draw the figures (deterministic plots of the result files) and draft and edit the text of all sections. Claude Sonnet~5.5 is also one of the agents studied. All numbers are generated from the result files by a script. After using these tools, the author reviewed and edited the content as needed and takes full responsibility for the content of the published article.
+
+\bibliographystyle{elsarticle-harv}
+\bibliography{refs}
+\end{document}

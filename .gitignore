@@ -1,0 +1,11 @@
+dist/
+data/
+paper/*.aux
+paper/*.log
+paper/*.bbl
+paper/*.blg
+paper/*.out
+paper/*.pdf
+paper/numbers.*
+paper/tab_*.tex
+__pycache__/

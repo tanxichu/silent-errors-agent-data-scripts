@@ -1,0 +1,19 @@
+\documentclass[11pt]{article}
+
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{mathptmx}
+\makeatletter
+\newcommand{\V}[1]{\ifcsname v@#1\endcsname\csname v@#1\endcsname\else\textbf{??#1}\fi}
+\makeatother
+\input{numbers}
+\pagestyle{empty}
+\begin{document}
+\section*{Highlights}
+\begin{itemize}
+\item Agent-written data scripts can pass on the sample and be wrong on the full data
+\item \V{open.hid.p}\% of open-weight agents' scripts were silently wrong when the sample hid a case
+\item With two or three affected rows in the sample, the rate fell to \V{open.vis.p}\%
+\item A strong agent erred only when the task description omitted a rule
+\item Tracing the script on sample and full data flags such errors without an oracle
+\end{itemize}
+\end{document}
